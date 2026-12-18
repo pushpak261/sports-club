@@ -47,6 +47,13 @@ public class OrderItemServiceImpl implements OrderItemService {
     @Override
     @Transactional
     public Response placeOrder(OrderRequest orderRequest) {
+        if (orderRequest == null || orderRequest.getItems() == null || orderRequest.getItems().isEmpty()) {
+            throw new IllegalArgumentException("At least one order item is required");
+        }
+        if (orderRequest.getItems().stream().anyMatch(item ->
+                item == null || item.getProductId() == null || item.getProductId() <= 0 || item.getQuantity() <= 0)) {
+            throw new IllegalArgumentException("Each order item must have a valid product ID and positive quantity");
+        }
         User user = userService.getLoginUser();
 
         // N+1 FIX: Batch-fetch ALL products in ONE query instead of N separate queries
@@ -77,9 +84,10 @@ public class OrderItemServiceImpl implements OrderItemService {
             return orderItem;
         }).toList();
 
-        BigDecimal totalPrice = orderRequest.getTotalPrice() != null && orderRequest.getTotalPrice().compareTo(BigDecimal.ZERO) > 0
-                ? orderRequest.getTotalPrice()
-                : orderItems.stream().map(OrderItem::getPrice).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // Calculate the persisted total from server-side product prices.
+        BigDecimal totalPrice = orderItems.stream()
+                .map(OrderItem::getPrice)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         Order order = new Order();
         order.setOrderItemList(orderItems);
