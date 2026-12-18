@@ -21,6 +21,24 @@ flowchart LR
   R --> DB[(MySQL)]
 ```
 
+## Engineering decisions
+
+| Challenge | Implemented approach | Evidence |
+| --- | --- | --- |
+| Repeated product lookups during checkout | Collect distinct product IDs and retrieve them in one repository call before constructing order items. For 10 distinct IDs this changes the repository-call pattern from 10 calls to 1 (90% fewer calls in that illustration, not a measured latency improvement). | [Order service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) |
+| Customer history retrieval | JPQL fetch joins load customer address, order items and associated products in a single query. | [User repository](src/main/java/com/ecommerce/sportshub/repository/UserRepo.java) |
+| Read-heavy product and category data | Caffeine in-process cache with a 200-entry limit per cache, 10-minute write expiry and invalidation on writes. | [Cache configuration](src/main/java/com/ecommerce/sportshub/config/CacheConfig.java) |
+| Large order histories | Composable status, date and item-ID filters using Spring Data Specifications and bounded pagination. | [Order specification](src/main/java/com/ecommerce/sportshub/specification/OrderItemSpecification.java) |
+| Database access | Index definitions on products, users and order items; evaluate with EXPLAIN on representative data before claiming latency gains. | [SQL definitions](src/main/resources/data.sql) |
+| Resource-constrained hosting | Multi-stage Java 21 Docker build and explicit JVM memory configuration. | [Dockerfile](Dockerfile) |
+
+### Trade-offs and next steps
+
+- The application uses a layered monolith rather than claiming a microservice architecture. This keeps local development straightforward; service boundaries can evolve if scaling needs justify it.
+- In-process caching is suitable for a single application instance. A multi-instance deployment would need a deliberate cache consistency strategy.
+- The repository includes Spring Security and method-level role checks. Additional authorization and integration tests are necessary before production use.
+- Future work includes repeatable database migration tooling, load tests, and integration tests against an isolated MySQL instance. No unmeasured performance or availability claims are made.
+
 ## Repository structure
 
 | Path | Purpose |
