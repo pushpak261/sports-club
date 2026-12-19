@@ -12,7 +12,8 @@ import com.ecommerce.sportshub.repository.ProductRepo;
 import com.ecommerce.sportshub.service.interf.UserService;
 import java.math.BigDecimal;
 import java.util.List;
-import java.util.Set;
+import java.util.Optional;
+import com.ecommerce.sportshub.exception.StockConflictException;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -42,12 +43,14 @@ class CheckoutTest {
         var product = new Product();
         product.setId(7L);
         product.setPrice(new BigDecimal("12.35"));
-        when(products.findAllById(Set.of(7L))).thenReturn(List.of(product));
+        product.setStock(3);
+        when(products.findByIdForUpdate(7L)).thenReturn(Optional.of(product));
         service.placeOrder(cart(2, 1));
 
         var saved = ArgumentCaptor.forClass(Order.class);
         verify(orders).save(saved.capture());
-        verify(products).findAllById(Set.of(7L));
+        verify(products).findByIdForUpdate(7L);
+        assertEquals(0, product.getStock());
         verifyNoMoreInteractions(products);
         assertEquals(new BigDecimal("37.05"), saved.getValue().getTotalPrice());
         assertEquals(2, saved.getValue().getOrderItemList().size());
@@ -64,8 +67,18 @@ class CheckoutTest {
 
     @Test
     void unavailableProductCannotCreateAnOrder() {
-        when(products.findAllById(Set.of(7L))).thenReturn(List.of());
+        when(products.findByIdForUpdate(7L)).thenReturn(Optional.empty());
         assertThrows(NotFoundException.class, () -> service.placeOrder(cart(1)));
+        verifyNoInteractions(orders);
+    }
+    @Test
+    void duplicateLinesCannotBypassStockLimit() {
+        var product = new Product();
+        product.setStock(3);
+        product.setPrice(BigDecimal.TEN);
+        when(products.findByIdForUpdate(7L)).thenReturn(Optional.of(product));
+        assertThrows(StockConflictException.class, () -> service.placeOrder(cart(2, 2)));
+        assertEquals(3, product.getStock());
         verifyNoInteractions(orders);
     }
 }

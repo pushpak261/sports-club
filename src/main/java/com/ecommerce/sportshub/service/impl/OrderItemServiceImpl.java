@@ -28,9 +28,9 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.function.Function;
-import java.util.stream.Collectors;
+import java.util.TreeMap;
+import java.util.HashMap;
+import com.ecommerce.sportshub.exception.StockConflictException;
 
 @Service
 @RequiredArgsConstructor
@@ -57,22 +57,26 @@ public class OrderItemServiceImpl implements OrderItemService {
         }
         User user = userService.getLoginUser();
 
-        // N+1 FIX: Batch-fetch ALL products in ONE query instead of N separate queries
-        Set<Long> productIds = orderRequest.getItems().stream()
-                .map(item -> item.getProductId())
-                .collect(Collectors.toSet());
-
-        Map<Long, Product> productMap = productRepo.findAllById(productIds).stream()
-                .collect(Collectors.toMap(Product::getId, Function.identity()));
-
-        // Validate all products exist
-        for (Long id : productIds) {
-            if (!productMap.containsKey(id)) {
-                throw new NotFoundException("Product Not Found with id: " + id);
-            }
+        // Combine duplicate cart lines, then lock each distinct product in ascending ID order.
+        Map<Long, Long> requested = new TreeMap<>();
+        for (var line : orderRequest.getItems()) {
+            requested.merge(line.getProductId(), (long) line.getQuantity(), Long::sum);
         }
 
-        // Build order items using the pre-fetched product map — O(1) lookup per item
+        Map<Long, Product> productMap = new HashMap<>();
+        for (var entry : requested.entrySet()) {
+            Product product = productRepo.findByIdForUpdate(entry.getKey())
+                    .orElseThrow(() -> new NotFoundException("Product not found: " + entry.getKey()));
+            if (product.getStock() < entry.getValue()) {
+                throw new StockConflictException("Insufficient stock for product " + entry.getKey());
+            }
+            if (product.getPrice() == null || product.getPrice().signum() < 0) {
+                throw new StockConflictException("Product price is unavailable: " + entry.getKey());
+            }
+            product.setStock(product.getStock() - Math.toIntExact(entry.getValue()));
+            productMap.put(entry.getKey(), product);
+        }
+        // Stock updates and the order commit together. Any rejected line rolls back the cart.
         List<OrderItem> orderItems = orderRequest.getItems().stream().map(orderItemRequest -> {
             Product product = productMap.get(orderItemRequest.getProductId());
 

@@ -37,6 +37,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @CacheEvict(value = {"products", "productById"}, allEntries = true)
     public Response createProduct(Long categoryId, MultipartFile image, String name, String description, BigDecimal price) {
+        if (price == null || price.signum() < 0) throw new IllegalArgumentException("Price must be nonnegative");
         Category category = categoryRepo.findById(categoryId)
                 .orElseThrow(() -> new NotFoundException("Category not found"));
         String productImageUrl = localFileStorageService.saveImageToLocal(image);
@@ -59,7 +60,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @CacheEvict(value = {"products", "productById"}, allEntries = true)
     public Response updateProduct(Long productId, Long categoryId, MultipartFile image, String name, String description, BigDecimal price) {
-        Product product = productRepo.findById(productId)
+        Product product = productRepo.findByIdForUpdate(productId)
                 .orElseThrow(() -> new NotFoundException("Product Not Found"));
 
         Category category = null;
@@ -75,7 +76,10 @@ public class ProductServiceImpl implements ProductService {
 
         if (category != null) product.setCategory(category);
         if (name != null) product.setName(name);
-        if (price != null) product.setPrice(price);
+        if (price != null) {
+            if (price.signum() < 0) throw new IllegalArgumentException("Price must be nonnegative");
+            product.setPrice(price);
+        }
         if (description != null) product.setDescription(description);
         if (productImageUrl != null) product.setImageUrl(productImageUrl);
 
@@ -90,7 +94,7 @@ public class ProductServiceImpl implements ProductService {
     @Transactional
     @CacheEvict(value = {"products", "productById"}, allEntries = true)
     public Response deleteProduct(Long productId) {
-        Product product = productRepo.findById(productId)
+        Product product = productRepo.findByIdForUpdate(productId)
                 .orElseThrow(() -> new NotFoundException("Product Not Found"));
         productRepo.delete(product);
 

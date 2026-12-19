@@ -23,6 +23,7 @@ public class OrderItemController {
     private final OrderItemService orderItemService;
 
     @PostMapping("/create")
+    @PreAuthorize("isAuthenticated()")
     public ResponseEntity<Response> placeOrder(@RequestBody OrderRequest orderRequest) {
         return ResponseEntity.ok(orderItemService.placeOrder(orderRequest));
     }

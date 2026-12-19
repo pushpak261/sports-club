@@ -1,0 +1,143 @@
+package com.ecommerce.sportshub.service.impl;
+
+import com.ecommerce.sportshub.dto.OrderItemRequest;
+import com.ecommerce.sportshub.dto.OrderRequest;
+import com.ecommerce.sportshub.entity.Product;
+import com.ecommerce.sportshub.entity.User;
+import com.ecommerce.sportshub.enums.UserRole;
+import com.ecommerce.sportshub.exception.StockConflictException;
+import com.ecommerce.sportshub.mapper.EntityDtoMapper;
+import com.ecommerce.sportshub.repository.*;
+import com.ecommerce.sportshub.service.InventoryService;
+import com.ecommerce.sportshub.service.interf.UserService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.ArrayList;
+import java.util.concurrent.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@DataJpaTest(showSql = false, properties = {
+        "spring.datasource.url=${SPORTSHUB_TEST_DB_URL:jdbc:h2:mem:checkout;MODE=MySQL;DB_CLOSE_DELAY=-1}",
+        "spring.datasource.username=${SPORTSHUB_TEST_DB_USER:sa}",
+        "spring.datasource.password=${SPORTSHUB_TEST_DB_PASSWORD:}",
+        "spring.datasource.driver-class-name=${SPORTSHUB_TEST_DRIVER:org.h2.Driver}",
+        "spring.jpa.database-platform=${SPORTSHUB_TEST_DIALECT:org.hibernate.dialect.H2Dialect}",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.sql.init.mode=never",
+        "spring.main.lazy-initialization=false",
+        "spring.jpa.properties.hibernate.cache.use_second_level_cache=false"
+})
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import({OrderItemServiceImpl.class, InventoryService.class})
+@Transactional(propagation = Propagation.NOT_SUPPORTED)
+class InventoryIntegrationTest {
+    @Autowired ProductRepo products;
+    @Autowired OrderRepo orders;
+    @Autowired OrderItemRepo items;
+    @Autowired UserRepo users;
+    @Autowired OrderItemServiceImpl checkout;
+    @Autowired InventoryService inventory;
+    @MockBean UserService userService;
+    @MockBean EntityDtoMapper mapper;
+
+    @BeforeEach
+    void reset() {
+        orders.deleteAll();
+        products.deleteAll();
+        users.deleteAll();
+        var user = users.saveAndFlush(User.builder().name("Customer")
+                .email("customer@example.test").password("test-only")
+                .phoneNumber("0000000000").role(UserRole.USER).build());
+        when(userService.getLoginUser()).thenReturn(user);
+    }
+
+    private Long product(int stock) {
+        var product = new Product();
+        product.setName("Training ball");
+        product.setPrice(new BigDecimal("12.35"));
+        product.setStock(stock);
+        return products.saveAndFlush(product).getId();
+    }
+
+    private OrderItemRequest line(Long productId, int quantity) {
+        var line = new OrderItemRequest();
+        line.setProductId(productId);
+        line.setQuantity(quantity);
+        return line;
+    }
+
+    private OrderRequest cart(OrderItemRequest... lines) {
+        var request = new OrderRequest();
+        request.setItems(List.of(lines));
+        request.setTotalPrice(new BigDecimal("0.01"));
+        return request;
+    }
+
+    @Test
+    void concurrentCheckoutNeverOversells() throws Exception {
+        long id = product(10);
+        var pool = Executors.newFixedThreadPool(8);
+        var start = new CountDownLatch(1);
+        try {
+            var attempts = new ArrayList<Future<Boolean>>();
+            for (int i = 0; i < 40; i++) {
+                attempts.add(pool.submit(() -> {
+                    start.await();
+                    try {
+                        checkout.placeOrder(cart(line(id, 1)));
+                        return true;
+                    } catch (StockConflictException expected) {
+                        return false;
+                    }
+                }));
+            }
+            start.countDown();
+            int accepted = 0;
+            for (var attempt : attempts) if (attempt.get(30, TimeUnit.SECONDS)) accepted++;
+            assertEquals(10, accepted);
+            assertEquals(0, inventory.get(id).available());
+            assertEquals(10, orders.count());
+            assertEquals(10, items.count());
+            assertTrue(orders.findAll().stream().allMatch(o -> o.getTotalPrice().compareTo(new BigDecimal("12.35")) == 0));
+        } finally {
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void rejectedCartRollsBackEarlierStockUpdate() {
+        long available = product(5);
+        long unavailable = product(0);
+        assertThrows(StockConflictException.class,
+                () -> checkout.placeOrder(cart(line(available, 2), line(unavailable, 1))));
+        assertEquals(5, inventory.get(available).available());
+        assertEquals(0, inventory.get(unavailable).available());
+        assertEquals(0, orders.count());
+        assertEquals(0, items.count());
+    }
+
+    @Test
+    void duplicateLinesAndStockAdjustmentsUsePersistedInventory() {
+        long id = product(0);
+        inventory.set(id, 3);
+        assertThrows(StockConflictException.class, () -> checkout.placeOrder(cart(line(id, 2), line(id, 2))));
+        assertEquals(3, inventory.get(id).available());
+        assertThrows(IllegalArgumentException.class, () -> inventory.set(id, -1));
+        checkout.placeOrder(cart(line(id, 2), line(id, 1)));
+        assertEquals(0, inventory.get(id).available());
+        assertEquals(1, orders.count());
+        assertEquals(2, items.count());
+    }
+}

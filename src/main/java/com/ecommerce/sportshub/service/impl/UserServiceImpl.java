@@ -37,18 +37,12 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public Response registerUser(UserDto registrationRequest) {
-        UserRole role = UserRole.USER;
-
-        if (registrationRequest.getRole() != null && registrationRequest.getRole().equalsIgnoreCase("admin")) {
-            role = UserRole.ADMIN;
-        }
-
         User user = User.builder()
                 .name(registrationRequest.getName())
                 .email(registrationRequest.getEmail())
                 .password(passwordEncoder.encode(registrationRequest.getPassword()))
                 .phoneNumber(registrationRequest.getPhoneNumber())
-                .role(role)
+                .role(UserRole.USER)
                 .build();
 
         User savedUser = userRepo.save(user);
