@@ -2,6 +2,14 @@
 
 A full-stack sports commerce project with a Java/Spring Boot backend and React frontend. This repository contains the application source, build configuration and deployment manifests.
 
+## Checkout correctness
+
+[Order service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) · [JUnit and Mockito tests](src/test/java/com/ecommerce/sportshub/service/impl/CheckoutTest.java) · [CI runs](https://github.com/pushpak261/sports-club-deployed/actions/workflows/checkout-tests.yml)
+
+The server prices every line from the catalog. For two lines with quantities 2 and 1 at 12.35 each, the service saves **37.05** even if the browser sends 0.01. The test captures the order passed to the repository and checks that both lines reference it. A missing product aborts the order before save.
+
+Run `mvn -Dtest=CheckoutTest test` with Java 21 and Maven. The suite uses mocked repositories and requires no database. Payment capture and database rollback need separate integration tests.
+
 ## Features
 
 - Account registration and authentication using Spring Security and JWT components.
@@ -78,10 +86,6 @@ npm start
 ```
 
 Check the client API configuration points to your local backend. Deployment manifests are included, but the current availability of a hosted instance is not asserted here.
-
-## Related project material
-
-[Project overview and demonstration](https://github.com/pushpak261/sports-club-v2).
 
 ## Author
 
