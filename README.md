@@ -1,10 +1,10 @@
-# SportsHub
+# Sports Club
 
-[Try the interactive browser demo](https://pushpak261.github.io/pushpak261/#sportshub) — a simplified client-side simulation with fictional data; the real backend runs locally.
+[Try the interactive browser demo](https://pushpak261.github.io/pushpak261/#sports-club) — a simplified client-side simulation with fictional data; the real backend runs locally.
 
 A sports commerce application: React storefront, Java 21 / Spring Boot API and MySQL. Customers browse products and place cash-on-delivery orders; administrators manage the catalog, inventory and fulfillment.
 
-[![Checkout tests](https://github.com/pushpak261/sportshub/actions/workflows/checkout-tests.yml/badge.svg)](https://github.com/pushpak261/sportshub/actions/workflows/checkout-tests.yml)
+[![Checkout tests](https://github.com/pushpak261/sports-club/actions/workflows/checkout-tests.yml/badge.svg)](https://github.com/pushpak261/sports-club/actions/workflows/checkout-tests.yml)
 
 ## Checkout design
 
@@ -57,7 +57,7 @@ mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrati
 
 The integration suite submits 40 purchase attempts for 10 units with eight concurrent workers and checks that 10 orders commit, 30 are rejected and inventory is zero. It also covers rollback, concurrent retries, cancellation, cross-account access and event replay. CI runs the database suite against MySQL 8 as well as H2.
 
-The platform workflow boots a disposable MySQL/Redis/Kafka stack, checks Flyway, cache eviction, rate limiting, authorization, outbox delivery, Prometheus and Grafana, runs a k6 retry benchmark and renders Kubernetes configuration. See [CI results](https://github.com/pushpak261/sportshub/actions/workflows/checkout-tests.yml) for execution status.
+The platform workflow boots a disposable MySQL/Redis/Kafka stack, checks Flyway, cache eviction, rate limiting, authorization, outbox delivery, Prometheus and Grafana, runs a k6 retry benchmark and renders Kubernetes configuration. See [CI results](https://github.com/pushpak261/sports-club/actions/workflows/checkout-tests.yml) for execution status.
 
 ## Run locally
 
