@@ -1,6 +1,6 @@
-# SportsHub — Sports E-commerce Application
+# SportsHub
 
-A full-stack sports commerce project with a Java/Spring Boot backend and React frontend. This repository contains the application source, build configuration and deployment manifests.
+SportsHub is a sports store with a React storefront and a Spring Boot API backed by MySQL. Customers can browse products, place orders and look up past purchases.
 
 ## Checkout correctness
 
@@ -9,15 +9,6 @@ A full-stack sports commerce project with a Java/Spring Boot backend and React f
 The server prices every line from the catalog. For two lines with quantities 2 and 1 at 12.35 each, the service saves **37.05** even if the browser sends 0.01. The test captures the order passed to the repository and checks that both lines reference it. A missing product aborts the order before save.
 
 Run `mvn -Dtest=CheckoutTest test` with Java 21 and Maven. The suite uses mocked repositories and requires no database. Payment capture and database rollback need separate integration tests.
-
-## Features
-
-- Account registration and authentication using Spring Security and JWT components.
-- Product and category management, customer addresses and order workflows.
-- Layered REST API with controllers, DTOs, services, repositories and centralized exception handling.
-- MySQL persistence through Spring Data JPA.
-- React frontend with routing and PayPal UI dependencies.
-- Docker configuration and Render deployment manifest. Caffeine caching and Spring Boot Actuator dependencies are included.
 
 ## Architecture
 
@@ -33,19 +24,18 @@ flowchart LR
 
 | Challenge | Implemented approach | Evidence |
 | --- | --- | --- |
-| Repeated product lookups during checkout | Collect distinct product IDs and retrieve them in one repository call before constructing order items. For 10 distinct IDs this changes the repository-call pattern from 10 calls to 1 (90% fewer calls in that illustration, not a measured latency improvement). | [Order service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) |
+| Repeated product lookups during checkout | Collect distinct product IDs and retrieve them in one repository call before constructing order items. Repeated products still get separate order lines. | [Order service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) |
 | Customer history retrieval | JPQL fetch joins load customer address, order items and associated products in a single query. | [User repository](src/main/java/com/ecommerce/sportshub/repository/UserRepo.java) |
 | Read-heavy product and category data | Caffeine in-process cache with a 200-entry limit per cache, 10-minute write expiry and invalidation on writes. | [Cache configuration](src/main/java/com/ecommerce/sportshub/config/CacheConfig.java) |
 | Large order histories | Composable status, date and item-ID filters using Spring Data Specifications and bounded pagination. | [Order specification](src/main/java/com/ecommerce/sportshub/specification/OrderItemSpecification.java) |
 | Database access | Index definitions on products, users and order items; evaluate with EXPLAIN on representative data before claiming latency gains. | [SQL definitions](src/main/resources/data.sql) |
 | Resource-constrained hosting | Multi-stage Java 21 Docker build and explicit JVM memory configuration. | [Dockerfile](Dockerfile) |
 
-### Trade-offs and next steps
+### What still needs testing
 
-- The application uses a layered monolith rather than claiming a microservice architecture. This keeps local development straightforward; service boundaries can evolve if scaling needs justify it.
-- In-process caching is suitable for a single application instance. A multi-instance deployment would need a deliberate cache consistency strategy.
-- The repository includes Spring Security and method-level role checks. Additional authorization and integration tests are necessary before production use.
-- Future work includes repeatable database migration tooling, load tests, and integration tests against an isolated MySQL instance. No unmeasured performance or availability claims are made.
+The API runs as a single Spring Boot application. Each instance keeps its own Caffeine cache, so an update on one instance can leave another serving an old price until expiry. A useful integration test would update a product through one instance and read it through a second.
+
+The checkout tests verify what the service sends to the repository. Testing rollback would require a database and a failure during persistence. Authorization across customer accounts also needs integration coverage.
 
 ## Repository structure
 
@@ -85,7 +75,7 @@ npm ci
 npm start
 ```
 
-Check the client API configuration points to your local backend. Deployment manifests are included, but the current availability of a hosted instance is not asserted here.
+Point the React client at your local API before placing a test order.
 
 ## Author
 
