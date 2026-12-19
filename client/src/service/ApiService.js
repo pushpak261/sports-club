@@ -94,6 +94,18 @@ export default class ApiService {
         return response.data;
     }
 
+    static async getStock(productId) {
+        return (await apiClient.get(`/product/${productId}/stock`)).data;
+    }
+
+    static async setStock(productId, quantity) {
+        return (await apiClient.put(`/product/${productId}/stock`, null, { params: { quantity } })).data;
+    }
+
+    static async cancelOrderItem(itemId) {
+        return (await apiClient.put(`/order/items/${itemId}/cancel`)).data;
+    }
+
     /**CATEGORY */
     static async createCategory(body) {
         const response = await apiClient.post('/category/create', body);
@@ -121,8 +133,8 @@ export default class ApiService {
     }
 
     /**ORDER */
-    static async createOrder(body) {
-        const response = await apiClient.post('/order/create', body);
+    static async createOrder(body, key) {
+        const response = await apiClient.post('/order/create', body, { headers: key ? { "Idempotency-Key": key } : {} });
         return response.data;
     }
 

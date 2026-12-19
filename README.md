@@ -1,100 +1,93 @@
 # SportsHub
 
-SportsHub is a sports store with a React storefront and a Spring Boot API backed by MySQL. Customers can browse products, place orders and look up past purchases.
+A sports commerce application: React storefront, Java 21 / Spring Boot API and MySQL. Customers browse products and place cash-on-delivery orders; administrators manage the catalog, inventory and fulfillment.
 
 [![Checkout tests](https://github.com/pushpak261/sports-club-deployed/actions/workflows/checkout-tests.yml/badge.svg)](https://github.com/pushpak261/sports-club-deployed/actions/workflows/checkout-tests.yml)
 
-## Checkout and inventory
+## Checkout design
 
-[Order service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) · [JUnit and Mockito tests](src/test/java/com/ecommerce/sportshub/service/impl/CheckoutTest.java) · [CI runs](https://github.com/pushpak261/sports-club-deployed/actions/workflows/checkout-tests.yml)
+A request must not oversell inventory or reserve stock twice when a customer retries after a timeout.
 
-The server prices every line from the catalog. For two lines with quantities 2 and 1 at 12.35 each, the service saves **37.05** even if the browser sends 0.01. The test captures the order passed to the repository and checks that both lines reference it. A missing product or insufficient stock rejects the entire cart.
+- The server ignores the browser's total and computes line prices from the catalog.
+- Cart quantities are aggregated by product ID. The service locks product rows in ID order and writes the reservation, order and outbox event in one transaction.
+- An optional `Idempotency-Key` scopes retries to a customer. A user-row lock serializes concurrent attempts from that customer, and a unique database constraint protects the key. Reusing it for a different cart returns 409.
+- Customers may cancel their own pending or confirmed order items. A locked item and its reservation flag ensure that retrying cancellation restores inventory only once. Legacy items that never reserved stock do not increase inventory.
+- Fulfillment transitions are constrained. Returns do not automatically restock until a physical return has been verified.
 
-Each distinct product is locked in ascending ID order using a pessimistic write lock. Duplicate cart lines are aggregated for the stock check. Stock and the order are committed in the same transaction; an unavailable line returns HTTP 409 and rolls back earlier reservations.
-
-### Verify the behavior
-
-```bash
-mvn -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest test
-```
-
-The database suite runs against H2 by default and MySQL 8 in CI. It submits 40 checkouts for 10 units across eight threads and asserts exactly 10 orders, 10 items, correct catalog totals and zero remaining stock. It also checks rollback when a later cart line cannot be filled. MVC tests exercise guest, customer and admin access; a registration test checks that a submitted ADMIN role cannot elevate a customer.
-
-| Endpoint | Access | Behavior |
-| --- | --- | --- |
-| `GET /product/{id}/stock` | Public | Current available quantity, bypassing catalog cache |
-| `PUT /product/{id}/stock?quantity=10` | Admin | Set a verified absolute inventory count |
-| `POST /order/create` | Signed-in customer | Reserve units and save order atomically |
-
-New and existing products start with zero available stock after the schema update. An existing, trusted administrator must set actual counts before checkout is usable. Public registration always creates a USER account. Stock is currently managed through the API; there is no storefront stock editor yet.
-
-## Architecture
+[Checkout service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) · [Integration tests](src/test/java/com/ecommerce/sportshub/service/impl/InventoryIntegrationTest.java)
 
 ```mermaid
-flowchart LR
-  UI[React client] --> API[Spring Boot REST API]
-  API --> S[Service layer]
-  S --> R[Spring Data repositories]
-  R --> DB[(MySQL)]
+flowchart TD
+    React[React client] --> API[Spring Boot API]
+    API --> Redis[(Redis cache and limit)]
+    API --> DB[(MySQL)]
+    DB --> Relay[Outbox relay]
+    Relay --> Kafka[Kafka order events]
+    Kafka --> Consumer[Event projection]
+    Consumer --> DB
+    API --> Prom[Prometheus]
+    Prom --> Grafana[Grafana]
 ```
 
-## Engineering decisions
+## Engineering choices
 
-| Challenge | Implemented approach | Evidence |
-| --- | --- | --- |
-| Repeated product lookups during checkout | Aggregate duplicate quantities and lock each distinct product once, ordered by ID. This trades a batch query for serialized writes to prevent overselling. | [Order service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) |
-| Customer history retrieval | JPQL fetch joins load customer address, order items and associated products in a single query. | [User repository](src/main/java/com/ecommerce/sportshub/repository/UserRepo.java) |
-| Read-heavy product and category data | Caffeine in-process cache with a 200-entry limit per cache, 10-minute write expiry and invalidation on writes. | [Cache configuration](src/main/java/com/ecommerce/sportshub/config/CacheConfig.java) |
-| Large order histories | Composable status, date and item-ID filters using Spring Data Specifications and bounded pagination. | [Order specification](src/main/java/com/ecommerce/sportshub/specification/OrderItemSpecification.java) |
-| Database access | Index definitions on products, users and order items; evaluate with EXPLAIN on representative data before claiming latency gains. | [SQL definitions](src/main/resources/data.sql) |
-| Resource-constrained hosting | Multi-stage Java 21 Docker build and explicit JVM memory configuration. | [Dockerfile](Dockerfile) |
-
-### What still needs testing
-
-The API runs as a single Spring Boot application. Each instance keeps its own Caffeine cache, so an update on one instance can leave another serving an old price until expiry. A useful integration test would update a product through one instance and read it through a second.
-
-Payment capture, cancellation/restocking, duplicate checkout retries, account-level authorization and versioned schema migrations remain future work. The integration tests cover rollback on a rejected cart line, not every possible database failure. No production traffic or load-test throughput is claimed.
-
-## Repository structure
-
-| Path | Purpose |
+| Concern | Implementation |
 | --- | --- |
-| `src/main/java/com/ecommerce/sportshub/` | Backend API, services, security, persistence and configuration |
-| `src/main/resources/` | Application configuration and SQL resources |
-| `src/test/` | Backend test sources |
-| `client/` | React frontend |
-| `pom.xml` | Maven build and backend dependencies |
-| `Dockerfile`, `render.yaml` | Container and deployment configuration |
+| Concurrent buyers | JPA pessimistic write locks and atomic inventory updates |
+| Retry safety | Customer-scoped idempotency key, canonical cart hash, database unique constraint |
+| Asynchronous events | Transactional outbox, Kafka acknowledgment before marking sent, replay-safe event projection |
+| Read-heavy catalog | Caffeine locally; optional Redis shared cache with TTL and transaction-aware eviction |
+| Traffic protection | Redis Lua fixed-window checkout limit per authenticated customer |
+| Access control | JWT and Spring Security; public registration always creates a customer; administrator-only stock changes |
+| Order history | Fetch joins; status, date and ID filters with bounded pagination |
+| Operations | Actuator, Prometheus metrics, Grafana dashboard, Docker Compose and Kubernetes manifests |
+| Schema evolution | Flyway migrations on the platform profile; Hibernate validation instead of auto-DDL |
 
-## Getting started locally
+The event relay delivers at least once, not exactly once. A crash between Kafka acknowledgment and the database commit can cause a duplicate; the consumer persists the event ID as its primary key. The projection is an audit/read model, not payment capture or an external notification service.
 
-Prerequisites: Java 21, a compatible Node.js/npm installation, and a local MySQL database.
+## Run the tests
+
+Java 21 and Maven:
 
 ```bash
-git clone https://github.com/pushpak261/sports-club-deployed.git
-cd sports-club-deployed
+mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
 ```
 
-Configure database connectivity and application authentication settings for your own local environment before starting the API. Do not commit real credentials or reuse production secrets.
+The integration suite submits 40 purchase attempts for 10 units with eight concurrent workers and checks that 10 orders commit, 30 are rejected and inventory is zero. It also covers rollback, concurrent retries, cancellation, cross-account access and event replay. CI runs the database suite against MySQL 8 as well as H2.
 
-Start the backend using the Maven wrapper:
+The platform workflow boots a disposable MySQL/Redis/Kafka stack, checks Flyway, cache eviction, rate limiting, authorization, outbox delivery, Prometheus and Grafana, runs a k6 retry benchmark and renders Kubernetes configuration. See [CI results](https://github.com/pushpak261/sports-club-deployed/actions/workflows/checkout-tests.yml) for execution status.
+
+## Run locally
+
+Use the default profile with a local MySQL database and configure `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` and a strong `JWT_SECRET` (at least 32 characters). This profile uses Caffeine and Hibernate schema updates; Redis and Kafka polling are disabled. The outbox still records events.
 
 ```bash
 ./mvnw spring-boot:run
-```
-
-On Windows use `mvnw.cmd spring-boot:run`.
-
-In another terminal, install and start the frontend:
-
-```bash
 cd client
-npm ci
+npm ci --legacy-peer-deps
 npm start
 ```
 
-Point the React client at your local API before placing a test order.
+Use a separate terminal for the client. Set `REACT_APP_API_URL` if your API is not at http://localhost:2424.
 
-## Author
+### Platform profile
+
+[Operations guide](ops/README.md) contains a disposable stack walkthrough, benchmark reproduction and deployment configuration. Do **not** point Flyway at an existing production schema without a reviewed migration plan and backup. New stock starts at zero; an administrator must enter verified quantities before checkout.
+
+| Endpoint | Access |
+| --- | --- |
+| GET /product/{id}/stock | Public |
+| PUT /product/{id}/stock?quantity=10 | Administrator |
+| POST /order/create (Idempotency-Key header) | Signed-in user |
+| PUT /order/items/{id}/cancel | Item owner |
+| GET /actuator/prometheus | Administrator |
+
+## Known limits
+
+- Local Compose provides single-node MySQL, Redis and Kafka. The Kubernetes manifests require externally configured services and secrets; no paid cloud resources are provisioned.
+- The Redis limit rejects checkout when Redis is unavailable in platform mode. Fixed windows can allow bursts at window boundaries; the catalog cache can briefly serve stale data during concurrent cache fills. Checkout reads locked database rows, never cached prices.
+- Retry keys are retained with orders; deletion/retention policies and outbox archival should be designed for a production system.
+- No online payment is collected. Simulated orders are cash-on-delivery only. Returns and physical stock reconciliation are outside the checkout transaction.
+- AI assistance was used for parts of implementation, tests and documentation.
 
 Pushpak Rajendra Pandharpatte · [GitHub](https://github.com/pushpak261)

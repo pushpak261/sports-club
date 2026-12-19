@@ -11,6 +11,9 @@ import java.util.Optional;
 public interface UserRepo extends JpaRepository<User, Long> {
 
     Optional<User> findByEmail(String email);
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> lockForCheckout(@Param("id") Long id);
 
     /**
      * N+1 FIX: Fetch user with address and order items + products in ONE query

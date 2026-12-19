@@ -1,5 +1,6 @@
 package com.ecommerce.sportshub.service.impl;
 
+import com.ecommerce.sportshub.events.*;
 import com.ecommerce.sportshub.dto.OrderItemRequest;
 import com.ecommerce.sportshub.dto.OrderRequest;
 import com.ecommerce.sportshub.entity.Product;
@@ -39,9 +40,12 @@ import static org.mockito.Mockito.*;
         "spring.jpa.properties.hibernate.cache.use_second_level_cache=false"
 })
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({OrderItemServiceImpl.class, InventoryService.class})
+@Import({OrderItemServiceImpl.class, InventoryService.class, OutboxService.class, EventProjection.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class InventoryIntegrationTest {
+    @Autowired OutboxRepository outbox;
+    @Autowired ProcessedEventRepository projected;
+    @Autowired EventProjection projection;
     @Autowired ProductRepo products;
     @Autowired OrderRepo orders;
     @Autowired OrderItemRepo items;
@@ -53,6 +57,8 @@ class InventoryIntegrationTest {
 
     @BeforeEach
     void reset() {
+        projected.deleteAll();
+        outbox.deleteAll();
         orders.deleteAll();
         products.deleteAll();
         users.deleteAll();
@@ -87,12 +93,20 @@ class InventoryIntegrationTest {
     @Test
     void concurrentCheckoutNeverOversells() throws Exception {
         long id = product(10);
+        var customers = new ArrayList<User>();
+        for (int i = 0; i < 8; i++) customers.add(users.saveAndFlush(User.builder()
+                .name("Buyer " + i).email("buyer" + i + "@example.test")
+                .phoneNumber("0000000000").password("test-only").role(UserRole.USER).build()));
+        var current = new ThreadLocal<User>();
+        when(userService.getLoginUser()).thenAnswer(invocation -> current.get());
         var pool = Executors.newFixedThreadPool(8);
         var start = new CountDownLatch(1);
         try {
             var attempts = new ArrayList<Future<Boolean>>();
             for (int i = 0; i < 40; i++) {
+                var customer = customers.get(i % customers.size());
                 attempts.add(pool.submit(() -> {
+                    current.set(customer);
                     start.await();
                     try {
                         checkout.placeOrder(cart(line(id, 1)));
@@ -109,6 +123,7 @@ class InventoryIntegrationTest {
             assertEquals(0, inventory.get(id).available());
             assertEquals(10, orders.count());
             assertEquals(10, items.count());
+            assertEquals(10, outbox.count());
             assertTrue(orders.findAll().stream().allMatch(o -> o.getTotalPrice().compareTo(new BigDecimal("12.35")) == 0));
         } finally {
             pool.shutdownNow();
@@ -126,6 +141,7 @@ class InventoryIntegrationTest {
         assertEquals(0, inventory.get(unavailable).available());
         assertEquals(0, orders.count());
         assertEquals(0, items.count());
+        assertEquals(0, outbox.count());
     }
 
     @Test
@@ -139,5 +155,57 @@ class InventoryIntegrationTest {
         assertEquals(0, inventory.get(id).available());
         assertEquals(1, orders.count());
         assertEquals(2, items.count());
+    }
+
+    @Test
+    void retryAndCancellationDoNotDoubleReserveOrRestock() {
+        long id = product(4);
+        var request = cart(line(id, 2));
+        var first = checkout.placeOrder(request, "client-123");
+        var retry = checkout.placeOrder(request, "client-123");
+        assertEquals(first.getOrderId(), retry.getOrderId());
+        assertEquals(1, orders.count());
+        assertEquals(2, inventory.get(id).available());
+        assertEquals(1, outbox.count());
+        assertThrows(StockConflictException.class, () -> checkout.placeOrder(cart(line(id, 1)), "client-123"));
+        long itemId = items.findAll().getFirst().getId();
+        checkout.cancelItem(itemId);
+        checkout.cancelItem(itemId);
+        assertEquals(4, inventory.get(id).available());
+        assertEquals(2, outbox.count());
+        var event = outbox.findAll().getFirst().event();
+        projection.accept(event);
+        projection.accept(event);
+        assertEquals(1, projected.count());
+    }
+
+    @Test
+    void anotherCustomerCannotCancel() {
+        long id = product(2);
+        checkout.placeOrder(cart(line(id, 1)));
+        var other = users.saveAndFlush(User.builder().name("Other").email("other@example.test")
+                .phoneNumber("0000000001").password("test-only").role(UserRole.USER).build());
+        when(userService.getLoginUser()).thenReturn(other);
+        assertThrows(com.ecommerce.sportshub.exception.NotFoundException.class,
+                () -> checkout.cancelItem(items.findAll().getFirst().getId()));
+        assertEquals(1, inventory.get(id).available());
+    }
+
+    @Test
+    void concurrentIdempotencyKeysProduceOneOrder() throws Exception {
+        long id = product(8);
+        var pool = Executors.newFixedThreadPool(4);
+        try {
+            var tasks = new ArrayList<Callable<Long>>();
+            for (int i = 0; i < 8; i++)
+                tasks.add(() -> checkout.placeOrder(cart(line(id, 1)), "same-key").getOrderId());
+            var results = pool.invokeAll(tasks, 30, TimeUnit.SECONDS);
+            var first = results.getFirst().get();
+            for (var result : results) assertEquals(first, result.get());
+            assertEquals(1, orders.count());
+            assertEquals(7, inventory.get(id).available());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

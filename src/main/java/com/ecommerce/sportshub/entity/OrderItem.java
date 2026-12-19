@@ -24,6 +24,9 @@ public class OrderItem {
     private int quantity;
     private BigDecimal price;
     private OrderStatus status;
+    // Old orders were created before inventory reservation existed.
+    @Column(nullable = false, columnDefinition = "boolean default false")
+    private boolean stockReserved;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id")

@@ -10,8 +10,7 @@ const RegisterPage = () => {
         email: '',
         name: '',
         phoneNumber: '',
-        password: '',
-        role: 'user'
+        password: ''
     });
 
     const [message, setMessage] = useState(null);
@@ -67,16 +66,6 @@ const RegisterPage = () => {
                     value={formData.phoneNumber}
                     onChange={handleChange}
                     required />
-
-                <label>Role: </label>
-                <select
-                    name="role"
-                    value={formData.role}
-                    onChange={handleChange}
-                    required>
-                    <option value="user">User</option>
-                    <option value="admin">Admin</option>
-                </select>
 
                 <label>Password: </label>
                 <input

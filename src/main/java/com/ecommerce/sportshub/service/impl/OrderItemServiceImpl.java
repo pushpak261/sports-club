@@ -42,11 +42,19 @@ public class OrderItemServiceImpl implements OrderItemService {
     private final ProductRepo productRepo;
     private final UserService userService;
     private final EntityDtoMapper entityDtoMapper;
+    private final com.ecommerce.sportshub.repository.UserRepo users;
+    private final com.ecommerce.sportshub.events.OutboxService outbox;
+
+    @Override
+    @Transactional
+    public Response placeOrder(OrderRequest request) {
+        return placeOrder(request, null);
+    }
 
 
     @Override
     @Transactional
-    public Response placeOrder(OrderRequest orderRequest) {
+    public Response placeOrder(OrderRequest orderRequest, String key) {
         if (orderRequest == null || orderRequest.getItems() == null || orderRequest.getItems().isEmpty()) {
             throw new IllegalArgumentException("An order must contain at least one item");
         }
@@ -63,6 +71,19 @@ public class OrderItemServiceImpl implements OrderItemService {
             requested.merge(line.getProductId(), (long) line.getQuantity(), Long::sum);
         }
 
+        if (user != null) users.lockForCheckout(user.getId()).orElseThrow(() -> new NotFoundException("Customer not found"));
+        String hash = null;
+        if (key != null) {
+            if (!key.matches("[A-Za-z0-9._-]{1,80}"))
+                throw new IllegalArgumentException("Invalid Idempotency-Key");
+            hash = sha256(requested.toString());
+            var previous = orderRepo.findByCustomerIdAndIdempotencyKey(user.getId(), key);
+            if (previous.isPresent()) {
+                if (!hash.equals(previous.get().getRequestHash()))
+                    throw new StockConflictException("Idempotency key already used for a different cart");
+                return receipt(previous.get());
+            }
+        }
         Map<Long, Product> productMap = new HashMap<>();
         for (var entry : requested.entrySet()) {
             Product product = productRepo.findByIdForUpdate(entry.getKey())
@@ -85,6 +106,7 @@ public class OrderItemServiceImpl implements OrderItemService {
             orderItem.setQuantity(orderItemRequest.getQuantity());
             orderItem.setPrice(product.getPrice().multiply(BigDecimal.valueOf(orderItemRequest.getQuantity())));
             orderItem.setStatus(OrderStatus.PENDING);
+            orderItem.setStockReserved(true);
             orderItem.setUser(user);
             return orderItem;
         }).toList();
@@ -97,29 +119,72 @@ public class OrderItemServiceImpl implements OrderItemService {
         Order order = new Order();
         order.setOrderItemList(orderItems);
         order.setTotalPrice(totalPrice);
+        order.setCustomerId(user == null ? null : user.getId());
+        order.setIdempotencyKey(key);
+        order.setRequestHash(hash);
 
         orderItems.forEach(orderItem -> orderItem.setOrder(order));
 
         orderRepo.save(order);
+        outbox.record("ORDER_PLACED", order.getId(), null);
+        return receipt(order);
+    }
 
-        return Response.builder()
-                .status(200)
-                .message("Order was successfully placed")
-                .build();
+    private Response receipt(Order order) {
+        return Response.builder().status(200).message("Order was successfully placed")
+                .orderId(order.getId()).orderTotal(order.getTotalPrice()).build();
+    }
+
+    private static String sha256(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Override
     @Transactional
     public Response updateOrderItemStatus(Long orderItemId, String status) {
-        OrderItem orderItem = orderItemRepo.findById(orderItemId)
+        OrderItem orderItem = orderItemRepo.lockById(orderItemId)
                 .orElseThrow(() -> new NotFoundException("Order Item not found"));
-
-        orderItem.setStatus(OrderStatus.valueOf(status.toUpperCase()));
-        orderItemRepo.save(orderItem);
+        transition(orderItem, OrderStatus.valueOf(status.toUpperCase(java.util.Locale.ROOT)));
         return Response.builder()
                 .status(200)
                 .message("Order status updated successfully")
                 .build();
+    }
+
+    @Override
+    @Transactional
+    public Response cancelItem(Long itemId) {
+        var item = orderItemRepo.lockById(itemId).orElseThrow(() -> new NotFoundException("Order item not found"));
+        if (!java.util.Objects.equals(item.getUser().getId(), userService.getLoginUser().getId()))
+            throw new NotFoundException("Order item not found");
+        transition(item, OrderStatus.CANCELLED);
+        return Response.builder().status(200).message("Order item cancelled").build();
+    }
+
+    private void transition(OrderItem item, OrderStatus target) {
+        OrderStatus current = item.getStatus();
+        if (current == target) return;
+        boolean allowed = switch (current) {
+            case PENDING -> target == OrderStatus.CONFIRMED || target == OrderStatus.CANCELLED;
+            case CONFIRMED -> target == OrderStatus.SHIPPED || target == OrderStatus.CANCELLED;
+            case SHIPPED -> target == OrderStatus.DELIVERED;
+            case DELIVERED -> target == OrderStatus.RETURNED;
+            default -> false;
+        };
+        if (!allowed) throw new StockConflictException("Invalid order status transition");
+        if (target == OrderStatus.CANCELLED && item.isStockReserved()) {
+            var product = productRepo.findByIdForUpdate(item.getProduct().getId())
+                    .orElseThrow(() -> new NotFoundException("Product not found"));
+            product.setStock(Math.addExact(product.getStock(), item.getQuantity()));
+            item.setStockReserved(false);
+        }
+        item.setStatus(target);
+        outbox.record("ITEM_" + target.name(), item.getOrder().getId(), item.getId());
     }
 
     @Override

@@ -13,7 +13,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest test
+      - run: mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
   mysql-inventory:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -46,3 +46,69 @@ jobs:
           java-version: '21'
           cache: maven
       - run: mvn -B -Dtest=InventoryIntegrationTest test
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: npm test -- --watchAll=false --runInBand InventoryEditor.test.jsx
+      - run: CI=false npm run build
+  platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      MYSQL_PASSWORD: local-ci-db-password
+      MYSQL_ROOT_PASSWORD: local-ci-root-password
+      JWT_SECRET: local-ci-only-jwt-secret-32-characters-minimum
+      GRAFANA_PASSWORD: local-ci-grafana
+      SPORTS_CHECKOUT_LIMIT: '500'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start MySQL, Redis, Kafka and API
+        run: |
+          mkdir -p ops
+          printf 'setup-placeholder' > ops/metrics-token.txt
+          docker compose up -d --build mysql redis kafka api
+      - name: Verify migrated schema and infrastructure
+        run: python3 ops/smoke.py
+      - name: Mask temporary token and run retry benchmark
+        run: |
+          set -a
+          source ops/benchmark.env
+          set +a
+          echo "::add-mask::$CUSTOMER_TOKEN"
+          docker run --rm --network host -v "$PWD/benchmarks:/benchmarks:ro" \
+            -e CUSTOMER_TOKEN -e PRODUCT_ID -e RUN_ID="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            grafana/k6:0.57.0 run /benchmarks/checkout.js
+      - name: Verify benchmark order count and stock
+        run: |
+          count=$(docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM orders"')
+          stock=$(docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT stock FROM products"')
+          test "$count" = 81
+          test "$stock" = 20
+      - name: Verify Prometheus scrape and Grafana
+        run: |
+          docker compose up -d prometheus grafana
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:9090/api/v1/query?query=up | jq -e '.data.result[] | select(.metric.job=="sportshub" and .value[1]=="1")' >/dev/null; then break; fi
+            sleep 5
+          done
+          curl -fsS 'http://127.0.0.1:9090/api/v1/query?query=up' | jq -e '.data.result[] | select(.metric.job=="sportshub" and .value[1]=="1")'
+          curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:3001/api/health
+      - name: Render Kubernetes configuration
+        run: kubectl kustomize ops/k8s > /tmp/sportshub-k8s.yaml
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose logs --tail=100 api kafka mysql redis prometheus grafana
+      - name: Stop disposable stack
+        if: always()
+        run: docker compose down -v

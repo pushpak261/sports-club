@@ -33,3 +33,6 @@ build/
 .vscode/
 client/node_modules/
 uploads/
+.env
+ops/metrics-token.txt
+ops/benchmark.env

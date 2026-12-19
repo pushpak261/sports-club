@@ -1,14 +1,14 @@
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import ApiService from "../../service/ApiService";
 import { useCart } from "../context/CartContext";
-import PayPalButton from '../../component/future features/PayPalButton';
 import '../../style/cartPage.css';
 
 const CartPage = () => {
     const { cart, dispatch } = useCart();
     const [message, setMessage] = useState(null);
-    const [paymentMethod, setPaymentMethod] = useState('cod');
+    const [submitting, setSubmitting] = useState(false);
+    const inFlight = useRef(false);
     const navigate = useNavigate();
 
     const incrementItem = (product) => {
@@ -27,6 +27,7 @@ const CartPage = () => {
     const totalPrice = cart.reduce((total, item) => total + item.price * item.quantity, 0);
 
     const handleCheckout = async () => {
+        if (inFlight.current) return;
         const confirmPlaceOrder = window.confirm("Do you want to place the order?");
         if (!confirmPlaceOrder) {
             return;
@@ -40,18 +41,32 @@ const CartPage = () => {
         const orderRequest = {
             totalPrice,
             items: orderItems,
-            paymentMethod,
+            paymentMethod: "cod",
         };
 
+        inFlight.current = true;
+        setSubmitting(true);
         try {
-            const response = await ApiService.createOrder(orderRequest);
+            const fingerprint = JSON.stringify(orderItems.map(({productId, quantity}) => [productId, quantity])
+                .sort((a, b) => a[0] - b[0]));
+            let attempt;
+            try { attempt = JSON.parse(sessionStorage.getItem("sportshub.checkout")); } catch { /* invalid old value */ }
+            if (!attempt || attempt.fingerprint !== fingerprint) {
+                attempt = { fingerprint, key: crypto.randomUUID() };
+                sessionStorage.setItem("sportshub.checkout", JSON.stringify(attempt));
+            }
+            const response = await ApiService.createOrder(orderRequest, attempt.key);
             setMessage(response.message);
             if (response.status === 200) {
+                sessionStorage.removeItem('sportshub.checkout');
                 dispatch({ type: 'CLEAR_CART' });
                 navigate("/order-confirmation");
             }
         } catch (error) {
             setMessage(error.response?.data?.message || error.message || 'Failed to place an order');
+        } finally {
+            inFlight.current = false;
+            setSubmitting(false);
         }
     };
 
@@ -74,9 +89,9 @@ const CartPage = () => {
                                     <span>${item.price.toFixed(2)}</span>
                                 </div>
                                 <div className="quantity-controls">
-                                    <button onClick={() => decrementItem(item)}>-</button>
+                                    <button disabled={submitting} onClick={() => decrementItem(item)}>-</button>
                                     <span>{item.quantity}</span>
-                                    <button onClick={() => incrementItem(item)}>+</button>
+                                    <button disabled={submitting} onClick={() => incrementItem(item)}>+</button>
                                 </div>
                             </li>
                         ))}
@@ -84,32 +99,10 @@ const CartPage = () => {
                     <h2>Total: ${totalPrice.toFixed(2)}</h2>
 
                     <div className="payment-options">
-                        <label>
-                            <input
-                                type="radio"
-                                value="paypal"
-                                checked={paymentMethod === 'paypal'}
-                                onChange={() => setPaymentMethod('paypal')}
-                            />
-                            PayPal
-                        </label>
-                        <label>
-                            <input
-                                type="radio"
-                                value="cod"
-                                checked={paymentMethod === 'cod'}
-                                onChange={() => setPaymentMethod('cod')}
-                            />
-                            Cash on Delivery
-                        </label>
-
-                        {paymentMethod === 'paypal' && <PayPalButton totalAmount={totalPrice} />}
-
-                        {paymentMethod === 'cod' && (
-                            <button className="checkout-button" onClick={handleCheckout}>
-                                Place Order
-                            </button>
-                        )}
+                        <p>Cash on delivery. No online payment is collected.</p>
+                        <button className="checkout-button" disabled={submitting} onClick={handleCheckout}>
+                            {submitting ? "Placing order..." : "Place order"}
+                        </button>
                     </div>
                 </div>
             )}

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import '../../style/adminProductPage.css'
 import Pagination from "../common/Pagination";
 import ApiService from "../../service/ApiService";
+import InventoryEditor from "./InventoryEditor";
 
 const AdminProductPage = () => {
     const navigate = useNavigate();
@@ -55,6 +56,7 @@ const AdminProductPage = () => {
                         {products.map((product) => (
                             <li key={product.id}>
                                 <span>{product.name}</span>
+                                <InventoryEditor productId={product.id} />
                                 <button className="product-btn" onClick={() => handleEdit(product.id)}>Edit</button>
                                 <button className="product-btn-delete" onClick={() => handleDelete(product.id)}>Delete</button>
                             </li>

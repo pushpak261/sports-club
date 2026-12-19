@@ -24,7 +24,7 @@ class CheckoutTest {
     private final OrderRepo orders = mock(OrderRepo.class);
     private final ProductRepo products = mock(ProductRepo.class);
     private final OrderItemServiceImpl service = new OrderItemServiceImpl(
-            orders, mock(OrderItemRepo.class), products, mock(UserService.class), mock(EntityDtoMapper.class));
+            orders, mock(OrderItemRepo.class), products, mock(UserService.class), mock(EntityDtoMapper.class), mock(com.ecommerce.sportshub.repository.UserRepo.class), mock(com.ecommerce.sportshub.events.OutboxService.class));
 
     private OrderRequest cart(int... quantities) {
         var request = new OrderRequest();

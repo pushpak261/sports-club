@@ -24,8 +24,14 @@ public class OrderItemController {
 
     @PostMapping("/create")
     @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<Response> placeOrder(@RequestBody OrderRequest orderRequest) {
-        return ResponseEntity.ok(orderItemService.placeOrder(orderRequest));
+    public ResponseEntity<Response> placeOrder(@RequestBody OrderRequest orderRequest,
+            @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+        return ResponseEntity.ok(orderItemService.placeOrder(orderRequest, key));
+    }
+
+    @PutMapping("/items/{itemId}/cancel")
+    public ResponseEntity<Response> cancel(@PathVariable("itemId") Long itemId) {
+        return ResponseEntity.ok(orderItemService.cancelItem(itemId));
     }
 
     @PutMapping("/update-item-status/{orderItemId}")
