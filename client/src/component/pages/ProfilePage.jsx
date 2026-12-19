@@ -9,6 +9,8 @@ const ProfilePage = () => {
     const [userInfo, setUserInfo] = useState(null);
     const [error, setError] = useState(null);
     const [currentPage, setCurrentPage] = useState(1);
+    const [cancelling, setCancelling] = useState(null);
+    const [cancelMessage, setCancelMessage] = useState("");
     const itemsPerPage = 5;
     const navigate = useNavigate();
 
@@ -36,6 +38,21 @@ const ProfilePage = () => {
     const handleAddressClick = () => {
         navigate(userInfo.address ? '/edit-address' : '/add-address');
     }
+
+    const cancelItem = async (id) => {
+        if (!window.confirm("Cancel this order item?")) return;
+        setCancelling(id);
+        setCancelMessage("");
+        try {
+            await ApiService.cancelOrderItem(id);
+            await fetchUserInfo();
+            setCancelMessage("Order item cancelled.");
+        } catch (error) {
+            setCancelMessage(error.response?.data?.message || "Unable to cancel item.");
+        } finally {
+            setCancelling(null);
+        }
+    };
 
     const orderItemList = userInfo.orderItemList || [];
 
@@ -76,6 +93,7 @@ const ProfilePage = () => {
                         </button>
                     </div>
                     <h3>Order History</h3>
+                    {cancelMessage && <p role="status">{cancelMessage}</p>}
                     <ul>
                         {paginatedOrders.map(order => (
                             <li key={order.id}>
@@ -85,6 +103,11 @@ const ProfilePage = () => {
                                     <p><strong>Status: </strong>{order.status}</p>
                                     <p><strong>Quantity: </strong>{order.quantity}</p>
                                     <p><strong>Price: </strong>{order.price.toFixed(2)}</p>
+                                    {["PENDING", "CONFIRMED"].includes(order.status) && (
+                                        <button className="profile-button" disabled={cancelling !== null} onClick={() => cancelItem(order.id)}>
+                                            {cancelling === order.id ? "Cancelling..." : "Cancel item"}
+                                        </button>
+                                    )}
                                 </div>
                             </li>
                         ))}

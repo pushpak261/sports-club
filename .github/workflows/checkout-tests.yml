@@ -13,7 +13,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
+      - run: mvn -U -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
   mysql-inventory:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -45,7 +45,7 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - run: mvn -B -Dtest=InventoryIntegrationTest test
+      - run: mvn -U -B -Dtest=InventoryIntegrationTest test
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 15

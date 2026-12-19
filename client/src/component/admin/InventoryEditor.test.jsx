@@ -3,7 +3,10 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import InventoryEditor from "./InventoryEditor";
 import ApiService from "../../service/ApiService";
 
-jest.mock("../../service/ApiService");
+jest.mock("../../service/ApiService", () => ({
+    __esModule: true,
+    default: { getStock: jest.fn(), setStock: jest.fn() }
+}));
 
 test("loads current inventory and submits a confirmed adjustment", async () => {
     ApiService.getStock.mockResolvedValue({ available: 4 });
