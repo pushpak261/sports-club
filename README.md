@@ -1,5 +1,7 @@
 # SportsHub
 
+[Try the interactive browser demo](https://pushpak261.github.io/pushpak261/#sportshub) — a simplified client-side simulation with fictional data; the real backend runs locally.
+
 A sports commerce application: React storefront, Java 21 / Spring Boot API and MySQL. Customers browse products and place cash-on-delivery orders; administrators manage the catalog, inventory and fulfillment.
 
 [![Checkout tests](https://github.com/pushpak261/sportshub/actions/workflows/checkout-tests.yml/badge.svg)](https://github.com/pushpak261/sportshub/actions/workflows/checkout-tests.yml)
