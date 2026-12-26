@@ -95,3 +95,7 @@ Use a separate terminal for the client. Set `REACT_APP_API_URL` if your API is n
 - AI assistance was used for parts of implementation, tests and documentation.
 
 Pushpak Rajendra Pandharpatte · [GitHub](https://github.com/pushpak261)
+
+## License
+
+The original project code and documentation are available under the [MIT License](LICENSE). The Maven wrapper scripts (`mvnw` and `mvnw.cmd`) retain their Apache 2.0 notices. Bundled dependencies, generated builds, images, logos and videos are not relicensed by this notice.
