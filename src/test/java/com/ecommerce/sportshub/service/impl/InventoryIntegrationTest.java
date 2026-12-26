@@ -192,6 +192,84 @@ class InventoryIntegrationTest {
     }
 
     @Test
+    void retryIgnoresLineOrderAndSplitQuantities() {
+        long ball = product(3);
+        long racket = product(1);
+        var first = checkout.placeOrder(cart(line(ball, 1), line(racket, 1), line(ball, 2)), "retry");
+        var retry = checkout.placeOrder(cart(line(racket, 1), line(ball, 3)), "retry");
+
+        assertEquals(first.getOrderId(), retry.getOrderId());
+        assertEquals(0, inventory.get(ball).available());
+        assertEquals(0, inventory.get(racket).available());
+        assertEquals(1, orders.count());
+        assertEquals(3, items.count());
+        assertEquals(1, outbox.count());
+    }
+
+    @Test
+    void sameKeyIsIndependentForDifferentCustomers() {
+        long id = product(3);
+        var first = checkout.placeOrder(cart(line(id, 1)), "shared-key");
+        var secondBuyer = users.saveAndFlush(User.builder().name("Second buyer")
+                .email("second@example.test").phoneNumber("0000000002")
+                .password("test-only").role(UserRole.USER).build());
+        when(userService.getLoginUser()).thenReturn(secondBuyer);
+        var second = checkout.placeOrder(cart(line(id, 2)), "shared-key");
+
+        assertNotEquals(first.getOrderId(), second.getOrderId());
+        assertEquals(second.getOrderId(), checkout.placeOrder(cart(line(id, 2)), "shared-key").getOrderId());
+        assertEquals(0, inventory.get(id).available());
+        assertEquals(2, orders.count());
+        assertEquals(2, items.count());
+        assertEquals(2, outbox.count());
+    }
+
+    @Test
+    void competingCartsInReverseOrderCommitOnlyOneCompleteReservation() throws Exception {
+        long ball = product(2);
+        long racket = product(1);
+        var firstBuyer = userService.getLoginUser();
+        var secondBuyer = users.saveAndFlush(User.builder().name("Second buyer")
+                .email("second@example.test").phoneNumber("0000000002")
+                .password("test-only").role(UserRole.USER).build());
+        var current = new ThreadLocal<User>();
+        when(userService.getLoginUser()).thenAnswer(invocation -> current.get());
+        var start = new CyclicBarrier(2);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            var first = pool.submit(() -> {
+                current.set(firstBuyer);
+                start.await(10, TimeUnit.SECONDS);
+                return tryCheckout(cart(line(ball, 1), line(racket, 1)));
+            });
+            var second = pool.submit(() -> {
+                current.set(secondBuyer);
+                start.await(10, TimeUnit.SECONDS);
+                return tryCheckout(cart(line(racket, 1), line(ball, 1)));
+            });
+
+            assertNotEquals(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS));
+            assertEquals(1, inventory.get(ball).available());
+            assertEquals(0, inventory.get(racket).available());
+            assertEquals(1, orders.count());
+            assertEquals(2, items.count());
+            assertEquals(1, outbox.count());
+        } finally {
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        }
+    }
+
+    private boolean tryCheckout(OrderRequest request) {
+        try {
+            checkout.placeOrder(request);
+            return true;
+        } catch (StockConflictException expected) {
+            return false;
+        }
+    }
+
+    @Test
     void concurrentIdempotencyKeysProduceOneOrder() throws Exception {
         long id = product(8);
         var pool = Executors.newFixedThreadPool(4);

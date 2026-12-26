@@ -16,7 +16,7 @@ A request must not oversell inventory or reserve stock twice when a customer ret
 - Customers may cancel their own pending or confirmed order items. A locked item and its reservation flag ensure that retrying cancellation restores inventory only once. Legacy items that never reserved stock do not increase inventory.
 - Fulfillment transitions are constrained. Returns do not automatically restock until a physical return has been verified.
 
-[Checkout service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) · [Integration tests](src/test/java/com/ecommerce/sportshub/service/impl/InventoryIntegrationTest.java)
+[Checkout service](src/main/java/com/ecommerce/sportshub/service/impl/OrderItemServiceImpl.java) · [Integration tests](src/test/java/com/ecommerce/sportshub/service/impl/InventoryIntegrationTest.java) · [Reproduce a checkout bug](CONTRIBUTING.md)
 
 ```mermaid
 flowchart TD
@@ -55,7 +55,7 @@ Java 21 and Maven:
 mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
 ```
 
-The integration suite submits 40 purchase attempts for 10 units with eight concurrent workers and checks that 10 orders commit, 30 are rejected and inventory is zero. It also covers rollback, concurrent retries, cancellation, cross-account access and event replay. CI runs the database suite against MySQL 8 as well as H2.
+The integration suite submits 40 purchase attempts for 10 units with eight concurrent workers and checks that 10 orders commit, 30 are rejected and inventory is zero. It also covers rollback, concurrent retries, cancellation, cross-account access and event replay. It checks that a retry with reordered or split lines returns the original order, the same key can be used by different customers, and competing carts in opposite product order reserve stock for only one complete order. CI runs the database suite against MySQL 8 as well as H2.
 
 The platform workflow boots a disposable MySQL/Redis/Kafka stack, checks Flyway, cache eviction, rate limiting, authorization, outbox delivery, Prometheus and Grafana, runs a k6 retry benchmark and renders Kubernetes configuration. See [CI results](https://github.com/pushpak261/sports-club/actions/workflows/checkout-tests.yml) for execution status.
 
