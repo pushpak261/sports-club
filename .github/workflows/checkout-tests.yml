@@ -13,6 +13,18 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      - name: Check the contributor entry point
+        run: |
+          test -x ./mvnw
+          test -x ./ops/check-checkout.sh
+          sh -n ./ops/check-checkout.sh
+          if SPORTSHUB_TEST_DB_URL=unused ./ops/check-checkout.sh; then
+            echo "Expected the script to refuse a configured database"
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          ./ops/check-checkout.sh
       - run: mvn -U -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
   mysql-inventory:
     runs-on: ubuntu-latest

@@ -49,7 +49,9 @@ The event relay delivers at least once, not exactly once. A crash between Kafka 
 
 ## Run the tests
 
-Java 21 and Maven:
+For a single checkout race with no external database, run `./ops/check-checkout.sh` with JDK 21 in a clean shell. Two buyers compete for one racket. Exactly one order should commit, leaving one ball in stock. [Expected results and Windows instructions](CONTRIBUTING.md) · [Report a checkout problem](https://github.com/pushpak261/sports-club/issues/new?template=checkout.md)
+
+For the broader suite, use Java 21 and Maven:
 
 ```bash
 mvn -B -Dtest=CheckoutTest,RegistrationTest,AccessControlTest,InventoryIntegrationTest,RedisCheckoutLimitTest test
